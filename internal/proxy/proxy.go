@@ -170,7 +170,6 @@ func (w *worker) returnPath(f *flow) {
 			f.dead.Store(true)
 			return
 		}
-		f.lastSeen.Store(time.Now().UnixNano())
 		_, _ = w.sock.WriteToUDPAddrPort(buf[:n], f.client)
 	}
 }
