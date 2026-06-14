@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"flag"
-	"log"
+	"log/slog"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -20,21 +21,26 @@ func main() {
 	)
 	flag.Parse()
 
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+
 	if *backendPort <= 0 || *backendPort > 65535 {
-		log.Fatal("-backend-port must be 1..65535")
+		slog.Error("invalid -backend-port (want 1..65535)", "value", *backendPort)
+		os.Exit(1)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	slog.Info("starting", "listen", *listen, "backendPort", *backendPort, "idle", *idle)
+
 	res, err := resolver.NewK8s(ctx, uint16(*backendPort))
 	if err != nil {
-		log.Fatalf("resolver: %v", err)
+		slog.Error("resolver init failed", "err", err)
+		os.Exit(1)
 	}
 
-	p := proxy.New(proxy.Config{Listen: *listen, Idle: *idle, Resolver: res})
-	log.Printf("udp-router listening on %s", *listen)
-	if err := p.Run(ctx); err != nil {
-		log.Fatalf("run: %v", err)
+	if err := proxy.New(proxy.Config{Listen: *listen, Idle: *idle, Resolver: res}).Run(ctx); err != nil {
+		slog.Error("run failed", "err", err)
+		os.Exit(1)
 	}
 }

@@ -2,7 +2,9 @@ package resolver
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -51,10 +53,12 @@ func NewK8s(ctx context.Context, backendPort uint16) (*K8s, error) {
 		return nil, fmt.Errorf("k8s handler: %w", err)
 	}
 
+	slog.Info("k8s informer starting", "label", LabelKey, "backendPort", backendPort)
 	factory.Start(ctx.Done())
 	if !cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
 		return nil, fmt.Errorf("k8s cache sync failed")
 	}
+	slog.Info("k8s cache synced", "instances", len(*r.m.Load()))
 	return r, nil
 }
 
@@ -110,6 +114,7 @@ func (r *K8s) set(id [16]byte, ap netip.AddrPort) {
 	}
 	nm[id] = ap
 	r.m.Store(&nm)
+	slog.Info("route set", "id", hex.EncodeToString(id[:]), "backend", ap)
 }
 
 func (r *K8s) remove(id [16]byte) {
@@ -126,6 +131,7 @@ func (r *K8s) remove(id [16]byte) {
 		}
 	}
 	r.m.Store(&nm)
+	slog.Info("route removed", "id", hex.EncodeToString(id[:]))
 }
 
 func podReady(p *corev1.Pod) bool {

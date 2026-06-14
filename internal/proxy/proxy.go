@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -74,13 +76,16 @@ func (p *Proxy) Run(ctx context.Context) error {
 			w.run()
 		}()
 	}
+	slog.Info("listening", "addr", p.cfg.Listen, "workers", n)
 
 	<-ctx.Done()
+	slog.Info("draining")
 	for _, s := range socks {
 		_ = s.Close()
 	}
 	wg.Wait()
 	p.returns.Wait()
+	slog.Info("stopped")
 	return nil
 }
 
@@ -130,6 +135,7 @@ func (w *worker) run() {
 func (w *worker) forward(src netip.AddrPort, id [16]byte, payload []byte) {
 	f := w.flows[src]
 	if f != nil && f.dead.Load() {
+		slog.Info("flow re-keying: backend gone", "client", src)
 		_ = f.up.Close()
 		delete(w.flows, src)
 		f = nil
@@ -137,16 +143,19 @@ func (w *worker) forward(src netip.AddrPort, id [16]byte, payload []byte) {
 	if f == nil {
 		addr, ok := w.res.Resolve(id)
 		if !ok {
+			slog.Info("drop: unknown instance", "client", src, "id", hex.EncodeToString(id[:]))
 			return
 		}
 		up, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(addr))
 		if err != nil {
+			slog.Warn("dial backend failed", "backend", addr, "err", err)
 			return
 		}
 		f = &flow{up: up, client: src}
 		w.flows[src] = f
 		w.returns.Add(1)
 		go w.returnPath(f)
+		slog.Info("flow opened", "client", src, "id", hex.EncodeToString(id[:]), "backend", addr)
 	}
 	f.lastSeen.Store(time.Now().UnixNano())
 	_, _ = f.up.Write(payload)
@@ -172,6 +181,7 @@ func (w *worker) sweep() {
 		if f.dead.Load() || f.lastSeen.Load() < cutoff {
 			delete(w.flows, k)
 			_ = f.up.Close()
+			slog.Info("flow evicted", "client", k)
 		}
 	}
 }
