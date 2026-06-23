@@ -34,6 +34,7 @@ type Config struct {
 type flow struct {
 	up       *net.UDPConn
 	client   netip.AddrPort
+	id       [16]byte
 	lastSeen atomic.Int64
 	dead     atomic.Bool
 }
@@ -140,6 +141,17 @@ func (w *worker) forward(src netip.AddrPort, id [16]byte, payload []byte) {
 		delete(w.flows, src)
 		f = nil
 	}
+	if f != nil && f.id != id {
+		slog.Info(
+			"flow re-keying: instance changed",
+			"client", src,
+			"old", hex.EncodeToString(f.id[:]),
+			"new", hex.EncodeToString(id[:]),
+		)
+		_ = f.up.Close()
+		delete(w.flows, src)
+		f = nil
+	}
 	if f == nil {
 		addr, ok := w.res.Resolve(id)
 		if !ok {
@@ -151,7 +163,7 @@ func (w *worker) forward(src netip.AddrPort, id [16]byte, payload []byte) {
 			slog.Warn("dial backend failed", "backend", addr, "err", err)
 			return
 		}
-		f = &flow{up: up, client: src}
+		f = &flow{up: up, client: src, id: id}
 		w.flows[src] = f
 		w.returns.Add(1)
 		go w.returnPath(f)
